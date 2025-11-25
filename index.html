@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Pro Cycle Racing — Realistic</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;font-family:Arial;background:linear-gradient(#87ceeb,#1e90ff);}
+#gameContainer{width:100%;height:100vh;touch-action:none}
+.btn{position:fixed;width:64px;height:64px;border-radius:12px;background: rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:center;backdrop-filter: blur(4px);border:1px solid rgba(255,255,255,0.06)}
+.btn:active{transform: scale(0.96);}
+#accel{right:12px;bottom:148px} #boost{right:12px;bottom:84px} #brake{right:12px;bottom:12px}
+#left{left:12px;bottom:12px} #right{left:92px;bottom:12px}
+.label{font-size:12px;opacity:.9;color:#fff;text-align:center}
+#scoreBoard{position:fixed;top:12px;left:12px;font-size:16px;color:#fff;z-index:10}
+</style>
+</head>
+<body>
+<div id="gameContainer"></div>
+<div id="scoreBoard">Distance: 0 | Speed: 0</div>
+
+<div id="accel" class="btn"><div class="label">▲</div></div>
+<div id="boost" class="btn"><div class="label">⚡</div></div>
+<div id="brake" class="btn"><div class="label">■</div></div>
+<div id="left" class="btn"><div class="label">◀</div></div>
+<div id="right" class="btn"><div class="label">▶</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+<script>
+window.addEventListener('load',()=>{
+const config={type:Phaser.AUTO,parent:'gameContainer',width:window.innerWidth,height:window.innerHeight,
+backgroundColor:'#87ceeb',physics:{default:'matter',matter:{gravity:{y:1.2},debug:false}},scene:{preload,create,update}};
+const game=new Phaser.Game(config);
+
+let bike,chassis,rearWheel,frontWheel,particleEmitter;
+let cursors;
+let controls={accel:false,brake:false,left:false,right:false,boost:false};
+let distance=0,finishX=0,speed=0;
+
+function preload(){
+this.load.audio('hit','https://freesound.org/data/previews/320/320181_5260877-lq.mp3');
+}
+
+function create(){
+const scene=this;
+const matter=scene.matter;
+window.addEventListener('resize',()=>scene.scale.resize(window.innerWidth,window.innerHeight));
+
+const groundY=scene.scale.height-120;
+function addPlatform(x,y,w,h,angle=0){
+return matter.add.rectangle(x+w/2,y+h/2,w,h,{isStatic:true,angle:angle});
+}
+let x=0;
+addPlatform(x,groundY,1200,64); x+=1200;
+for(let i=0;i<25;i++){
+const wide=Phaser.Math.Between(200,500);
+const gap=Phaser.Math.Between(40,120);
+const bump=Phaser.Math.Between(-140,120);
+addPlatform(x,groundY+bump,wide,48);
+x+=wide+gap;
+}
+addPlatform(x,groundY,2400,64);
+finishX=x+100;
+
+// Bike
+rearWheel = matter.add.circle(200-24,groundY-120+24,28,{mass:2,friction:0.9,restitution:0.05});
+frontWheel = matter.add.circle(200+48,groundY-120+24,28,{mass:2,friction:0.9,restitution:0.05});
+chassis = matter.add.rectangle(200+12,groundY-120-10,120,22,{mass:4,chamfer:{radius:6}});
+matter.add.constraint(chassis,rearWheel,40,0.6,{pointA:{x:-36,y:10}});
+matter.add.constraint(chassis,frontWheel,40,0.6,{pointA:{x:36,y:10}});
+
+// Visual container
+bike=scene.add.container(0,0);
+const gfxChassis=scene.add.rectangle(0,0,120,22,0xffd27f).setOrigin(0.5);
+const gfxRear=scene.add.circle(0,0,28,0x8fbfdf).setOrigin(0.5);
+const gfxFront=scene.add.circle(0,0,28,0x8fbfdf).setOrigin(0.5);
+bike.add([gfxChassis,gfxRear,gfxFront]);
+bike._parts={chassis,chassisGfx:gfxChassis,rearWheel,frontWheel,rearGfx:gfxRear,frontGfx:gfxFront};
+
+// Particle dust
+const particles = scene.add.particles('gfx');
+particleEmitter = particles.createEmitter({x:0,y:0,speed:{min:-20,max:20},scale:{start:0.3,end:0},lifespan:300,quantity:1,gravityY:0,alpha:{start:0.5,end:0}});
+particleEmitter.startFollow(rearWheel);
+
+// Camera
+scene.cameras.main.startFollow(chassis,true,0.08,0.08);
+scene.cameras.main.setBounds(-200,-200,30000,scene.scale.height+400);
+
+// Keyboard
+cursors=scene.input.keyboard.createCursorKeys();
+const boostKey=scene.input.keyboard.addKey('SPACE');
+
+[['accel'],['brake'],['left'],['right'],['boost']].forEach(([id])=>{
+const el=document.getElementById(id);
+if(!el) return;
+el.addEventListener('touchstart',e=>{e.preventDefault();controls[id]=true},{passive:false});
+el.addEventListener('touchend',e=>{e.preventDefault();controls[id]=false},{passive:false});
+el.addEventListener('mousedown',()=>controls[id]=true);
+el.addEventListener('mouseup',()=>controls[id]=false);
+el.addEventListener('mouseleave',()=>controls[id]=false);
+});
+
+scene.matter.world.on('collisionstart',()=>scene.sound.play('hit'));
+}
+
+function update(){
+const scene=this;
+if(!chassis) return;
+
+controls.accel=controls.accel||cursors.up.isDown;
+controls.brake=controls.brake||cursors.down.isDown;
+controls.left=controls.left||cursors.left.isDown;
+controls.right=controls.right||cursors.right.isDown;
+controls.boost=controls.boost||scene.input.keyboard.checkDown(scene.input.keyboard.addKey('SPACE'),0);
+
+const wheelForce=0.00045;
+const brakeForce=0.0009;
+const steerTorque=0.00018;
+const boostForce=0.0015;
+
+function applyWheelForce(wheel,force){
+const angle=wheel.angle;
+const fx=Math.cos(angle+Math.PI/2)*force;
+const fy=Math.sin(angle+Math.PI/2)*force;
+scene.matter.applyForce(wheel,wheel.position,{x:fx,y:fy});
+}
+
+if(controls.accel) applyWheelForce(frontWheel,-wheelForce),applyWheelForce(rearWheel,-wheelForce*1.15);
+if(controls.brake) applyWheelForce(frontWheel,brakeForce),applyWheelForce(rearWheel,brakeForce*1.1);
+if(controls.boost) applyWheelForce(frontWheel,-boostForce),applyWheelForce(rearWheel,-boostForce*1.15);
+
+if(controls.left) scene.matter.applyForce(chassis,chassis.position,{x:-steerTorque,y:0});
+if(controls.right) scene.matter.applyForce(chassis,chassis.position,{x:steerTorque,y:0});
+
+// Bike visuals
+bike._parts.chassisGfx.x=chassis.position.x;
+bike._parts.chassisGfx.y=chassis.position.y;
+bike._parts.chassisGfx.rotation=chassis.angle;
+bike._parts.rearGfx.x=rearWheel.position.x;
+bike._parts.rearGfx.y=rearWheel.position.y;
+bike._parts.rearGfx.rotation=rearWheel.angle;
+bike._parts.frontGfx.x=frontWheel.position.x;
+bike._parts.frontGfx.y=frontWheel.position.y;
+bike._parts.frontGfx.rotation=frontWheel.angle;
+
+// Particles
+particleEmitter.setPosition(rearWheel.position.x,rearWheel.position.y);
+
+// Camera follow + shake on crash
+if(Math.abs(chassis.angularVelocity)>1.5) scene.cameras.main.shake(100,0.005);
+
+// Distance & Speed
+distance=Math.floor(chassis.position.x);
+speed=Math.floor(Math.abs(chassis.velocity.x*50));
+document.getElementById('scoreBoard').innerText=`Distance: ${distance} | Speed: ${speed}`;
+
+// Finish
+if(chassis.position.x>=finishX){
+document.getElementById('scoreBoard').innerText=`🏁 Finish! Distance: ${distance} | Speed: ${speed} [Refresh to Restart]`;
+scene.scene.pause();
+}
+}
+});
+</script>
+</body>
+</html>
